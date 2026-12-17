@@ -1,0 +1,4 @@
+root = Answer("Is this bill right?", [main, ledger, note])
+main = InvoiceVsTariff("verdict")
+ledger = DayLedger(["scenario-1", "scenario-2"], @OpenSection("ledger"))
+note = Note("The answer depends on a missing gate-out record. The range covers every plausible date.", "warn")

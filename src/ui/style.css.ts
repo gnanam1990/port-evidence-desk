@@ -87,6 +87,37 @@ table button { margin: 0.15rem 0.15rem 0.15rem 0; padding: 0.3rem 0.6rem; font-s
   color: var(--accent); border-color: var(--accent); background: var(--accent-soft);
 }
 
+.st-unpriced, .st-not_ready, .st-gap, .st-missing { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
+.st-ready, .st-free { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }
+.st-chargeable, .st-live { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.st-replay, .st-demo { color: var(--ink); border-color: var(--line-strong); background: #F4ECDC; }
+
+/* Ask the desk (OpenUI panel) */
+.ask { border-left: 4px solid var(--accent); }
+.ask-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.ask-row input { flex: 1 1 16rem; }
+.ask-row button { margin: 0; }
+.ask-suggest { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.6rem 0; }
+.ask-suggest button { background: var(--panel); color: var(--accent); margin: 0; padding: 0.3rem 0.7rem; font-size: 0.85rem; }
+.ask-suggest button:hover:not(:disabled) { background: var(--accent-soft); }
+.ask-guard { font-size: 0.82rem; color: var(--ink-soft); margin: 0.2rem 0 0.4rem; }
+.ask-status { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; min-height: 1.6rem; }
+.ask-output { margin-top: 0.6rem; }
+.ask-answer h3 { margin: 0.2rem 0 0.6rem; }
+.ask-block { border: 1px solid var(--line); border-radius: 8px; padding: 0.6rem 0.8rem; margin: 0 0 0.7rem; background: var(--panel); }
+.ask-block h4 { margin: 0 0 0.4rem; font-size: 0.95rem; }
+.ask-note { border-left: 3px solid var(--line-strong); padding: 0.3rem 0.7rem; margin: 0 0 0.7rem; }
+.ask-note.tone-warn { border-left-color: var(--warn); background: var(--warn-soft); }
+.ask-note.tone-ok { border-left-color: var(--ok); background: var(--ok-soft); }
+.ask-list { margin: 0.2rem 0; padding-left: 1.1rem; }
+.ask-list li { margin: 0.3rem 0; }
+.ask-stake { font-weight: 600; }
+.ask-draft { margin: 0.4rem 0; padding: 0.4rem 0.8rem; border-left: 3px dashed var(--line-strong); background: #FBF5EA; }
+.ask-draft p { margin: 0.2rem 0; }
+.ask-nav { background: var(--panel); color: var(--accent); padding: 0.3rem 0.7rem; font-size: 0.85rem; }
+.ask-nav:hover:not(:disabled) { background: var(--accent-soft); }
+section[id^="sec-"]:focus { outline: 3px solid var(--focus); outline-offset: 2px; }
+
 form.inline { display: inline; }
 form fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0.5rem 0; }
 legend { padding: 0 0.4rem; }

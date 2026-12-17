@@ -107,6 +107,22 @@
         "test/m08-e2e.test.ts (2 tests pass)"
       ],
       "nextAction": "none \u2014 T-015 restart recovery, T-016 blocked kite route + labeled pilot fixture proven"
+    },
+    {
+      "id": "M09",
+      "title": "Ask the desk (OpenUI answer screens)",
+      "state": "accepted",
+      "owner": "gnanam1990 (Claude Code), branch burn/demurrage-ask",
+      "commands": [
+        "npm test",
+        "npm run typecheck",
+        "npm run build:ask"
+      ],
+      "evidence": [
+        "test/m09-ask.test.ts (13 tests pass)",
+        "browser check on Windows: 4 demo questions render, nav scrolls to section, no console errors, no external requests, no overflow at 320px"
+      ],
+      "nextAction": "live mode against a real Thesys key is untested (fake provider only); record the 1-minute video from docs/burnthechat-post.md"
     }
   ],
   "externalDependencies": [

@@ -7,15 +7,17 @@ detention/demurrage bills. Detention after gate-out is out of scope — that
 needs a separate equipment clock model.
 
 Stack: Node.js 22+ (native TypeScript strip-types, no transpiler), `node:http`,
-`node:sqlite` (migrations + outbox), `node:test`. Zero runtime dependencies;
-`typescript` is the only dev dependency. Server-rendered UI works with no
-client JavaScript.
+`node:sqlite` (migrations + outbox), `node:test`. Two runtime dependencies,
+both pinned: `@openuidev/lang-core` and `zod`, used only by the "Ask the desk"
+panel ([decision 0002](docs/decisions/0002-openui-dependencies.md)). The
+server-rendered casebook still works with no client JavaScript.
 
 ## Run
 
 ```sh
-npm ci            # installs the typescript dev dependency only
-npm run dev       # serves http://localhost:4173 (env: PORT, PED_DB, PED_EXPORT_DIR)
+npm ci            # install scripts are off (.npmrc ignore-scripts=true)
+npm run seed:scene # optional: the synthetic INV-7741 demo case for "Ask the desk"
+npm run dev       # builds the Ask panel, then serves http://localhost:4173 (env: PORT, PED_DB, PED_EXPORT_DIR)
 npm run worker    # optional separate outbox worker (server embeds one already)
 ```
 
@@ -27,10 +29,83 @@ serve JSON to API clients via content negotiation
 ## Verify
 
 ```sh
-npm test          # 25 tests across M01–M08 (T-001..T-016 acceptance cases)
-npm run typecheck # tsc --noEmit
+npm test          # 38 tests: M01–M08 (T-001..T-016 acceptance cases) + M09 Ask the desk
+npm run typecheck # tsc --noEmit for the server and the web-ask panel
+npm run build:ask # bundles web-ask/ into src/ui/static/ask.js
 npm run pack:check# validates the build pack is intact
 ```
+
+## Ask the desk (OpenUI)
+
+Each case page has an **Ask the desk** panel. Ask a question in plain words and
+get an answer screen built from the case's own facts:
+
+| Question | Screen |
+|---|---|
+| "Is demurrage bill INV-7741 right?" | `InvoiceVsTariff` + `DayLedger` |
+| "What gate evidence do we have?" | `GateEvidence` + `OpenGaps` |
+| "What is still missing?" | `OpenGaps` + `InvoiceVsTariff` |
+| "Prepare the dispute" | `ClaimDraft` (a draft only) + `RecoveredVsDisputed` |
+
+**What OpenUI does here.** The answer is an [OpenUI Lang](https://www.openui.com)
+program. A model (live mode) or the desk's own code (replay mode) picks which
+of eight components to show and in what order. Every component prop is a
+*reference* (`ev-1`, `gap-1`, `verdict`, `claim`), never a number. The
+browser looks up each figure in facts that existing code computed:
+`caseDetail()`, `recomputeCase()` and the day ledger. So the model chooses the
+screen, and the desk computes days, rates, ranges and variance.
+
+How a question flows (`POST /cases/:id/ask`, roles analyst, manager and accounts, tenant-scoped):
+
+1. The query tools (`case_summary`, `day_ledger`, `evidence_events`, `variance`,
+   `claim_status` in `src/ask/facts.ts`) read the case projection.
+2. Live mode only: the model gets references and kinds, never amounts, dates,
+   container or invoice numbers. The question is fenced as untrusted text.
+3. The program is checked with OpenUI's `createParser` and a validator that
+   fails closed. It allows only known components, only ids present in the
+   facts, only `@OpenSection` navigation to that component's own section, and
+   size caps. Lists must name every record in the order given, so a screen
+   cannot hide one side of a conflict. Model text may not hold digits (in any
+   script), numbers in words, links, or outcome words such as approved, paid or
+   recovered, and the "ok" tone needs a fully priced bill.
+4. Invalid output or a provider failure falls back to the code-built screen,
+   labelled "Replay fallback".
+
+**Modes.**
+
+- **Replay (default, no key).** Code-built programs stream in line by line.
+  `fixtures/replay/*.oui` are the recorded programs for the demo scene, and a
+  test keeps them in sync.
+- **Live.** Set `PED_ASK_MODE=live`, `THESYS_API_KEY` and `MODEL_NAME`.
+  `MODEL_BASE_URL` defaults to `https://api.thesys.dev/v1`. Raw model text
+  never reaches the browser: the stream sends only a progress count, then the
+  validated program.
+
+**Guardrails.** The panel cannot approve or export a package, authorize a
+paid evidence quote, fill a gap, pick between conflicting records, or record a
+credit. Its only buttons scroll to a section of the case page. An unpriced bill
+stays "unpriced". Recovered money is only a carrier-issued credit. Synthetic
+cases show a "synthetic, not a live terminal feed" badge. Asking never writes
+to the database (a test checks this).
+
+**Limits.**
+
+- Live mode was tested only against a fake provider in `test/m09-ask.test.ts`,
+  not against a real Thesys key.
+- Intent is guessed by keywords in replay mode. Unusual wording gets the
+  "Case at a glance" screen.
+- The wording checks on model text are word lists. A model could still
+  phrase a claim in words the lists miss; the figures it shows always come
+  from code, and invalid output falls back to the code-built screen.
+- English only. The model may reorder screens but cannot add a component the
+  validator does not know.
+- The "Quoted dispute" total mirrors the casebook, so for a bounded range it
+  shows the top of the range. The `InvoiceVsTariff` block shows the full range.
+- The "Approved package" total also mirrors the casebook: it shows the latest
+  calculation, so after an event changes an exported case it can differ from
+  the exported manifest. This exists in the casebook already and is left for a
+  separate fix.
+- No licensed terminal-data provider: all demo data is synthetic.
 
 ## Operator flow
 

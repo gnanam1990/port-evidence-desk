@@ -24,7 +24,9 @@ export interface TestApp {
   close: () => void;
 }
 
-export async function makeApp(opts: { withWorker?: boolean; dataDir?: string } = {}): Promise<TestApp> {
+export async function makeApp(
+  opts: { withWorker?: boolean; dataDir?: string; cfg?: Partial<AppConfig>; askFetch?: typeof fetch } = {},
+): Promise<TestApp> {
   let dir: string;
   let ownDir = true;
   if (opts.dataDir) {
@@ -44,10 +46,16 @@ export async function makeApp(opts: { withWorker?: boolean; dataDir?: string } =
     maxBodyBytes: 64 * 1024,
     maxCsvRows: 200,
     workerPollMs: 50,
+    // Tests never reach a real model: replay unless a test opts into a fake provider.
+    askMode: 'replay',
+    thesysApiKey: null,
+    modelName: null,
+    askDelayMs: 0,
+    ...opts.cfg,
   };
   const db = openDb(cfg.dbPath);
   seedDemo(db);
-  const server = createServer(buildHandler(db, cfg));
+  const server = createServer(buildHandler(db, cfg, { askFetch: opts.askFetch }));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const port = (server.address() as { port: number }).port;
   const base = `http://127.0.0.1:${port}`;
