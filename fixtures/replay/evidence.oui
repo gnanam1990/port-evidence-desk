@@ -1,0 +1,4 @@
+root = Answer("Gate evidence on file", [main, gaps, note])
+main = GateEvidence(["ev-1"], @OpenSection("evidence"))
+gaps = OpenGaps(["gap-1"], @OpenSection("gaps"))
+note = Note("Only proven records count. Open items below still change the charge.", "info")

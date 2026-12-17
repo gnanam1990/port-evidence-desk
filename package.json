@@ -8,16 +8,28 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "dev": "node src/server.ts",
+    "dev": "npm run build:ask && node src/server.ts",
     "worker": "node src/worker.ts",
     "seed": "node --env-file=.env src/seed.ts",
-    "test": "node --test 'test/*.test.ts'",
-    "test:report": "node --test --test-reporter=tap 'test/*.test.ts'",
-    "typecheck": "tsc --noEmit",
+    "seed:scene": "node scripts/seed-ask-scene.ts",
+    "build:ask": "vite build --config web-ask/vite.config.ts",
+    "test": "node --test \"test/*.test.ts\"",
+    "test:report": "node --test --test-reporter=tap \"test/*.test.ts\"",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web-ask",
     "pack:check": "node docs/build-pack/tools/check-build-pack.mjs --root docs/build-pack"
   },
   "devDependencies": {
+    "@openuidev/react-lang": "1.3.0",
     "@types/node": "^22.15.0",
-    "typescript": "~5.9.3"
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "typescript": "~5.9.3",
+    "vite": "7.3.8"
+  },
+  "dependencies": {
+    "@openuidev/lang-core": "1.3.0",
+    "zod": "4.6.7"
   }
 }

@@ -1,0 +1,4 @@
+root = Answer("What is still missing", [main, verdict, note])
+main = OpenGaps(["gap-1"], @OpenSection("gaps"))
+verdict = InvoiceVsTariff("verdict")
+note = Note("Each open item can change the charge. People close them on the case page.", "warn")

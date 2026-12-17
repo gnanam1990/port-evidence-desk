@@ -1,0 +1,5 @@
+root = Answer("Dispute draft", [main, totals, gaps, note])
+main = ClaimDraft("claim", @OpenSection("claim"))
+totals = RecoveredVsDisputed("totals")
+gaps = OpenGaps(["gap-1"], @OpenSection("gaps"))
+note = Note("This is a draft only. An analyst drafts the package and a manager approves it on the case page.", "info")

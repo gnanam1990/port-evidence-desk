@@ -1,4 +1,5 @@
 node_modules/
+src/ui/static/
 .npm-cache/
 var/
 exports/*/

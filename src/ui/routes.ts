@@ -19,11 +19,23 @@ import { CSS } from './style.css.ts';
 import { tx } from '../db.ts';
 import { isoNow } from '../util/dates.ts';
 import { caseDetail } from '../domain/caseview.ts';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PILOT_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'fixtures', 'pilot');
+const ASK_BUNDLE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'static', 'ask.js');
+const ASK_ROLES: readonly Actor['role'][] = ['analyst', 'manager', 'accounts'];
+
+/** Mount point for the "Ask the desk" panel. The casebook below works without it. */
+function askPanel(actor: Actor, caseId: string): string {
+  if (!ASK_ROLES.includes(actor.role)) return '';
+  return `<section class="card ask" aria-labelledby="ask-h"><h2 id="ask-h">Ask the desk</h2>
+    <div id="ask-root" data-case-id="${esc(caseId)}">
+      <p class="empty">Ask needs JavaScript and the built panel (<code>npm run build:ask</code>). Every figure is also on this page below.</p>
+    </div>
+    <script type="module" src="/static/ask.js"></script></section>`;
+}
 
 interface HtmlOut { __html: string; status?: number }
 interface Redirect { __redirect: string }
@@ -92,6 +104,11 @@ export function registerUi(router: Router, db: Db, cfg: AppConfig): void {
   router.add('GET', '/static/style.css', () => ({
     __html: CSS, status: 200, __contentType: 'text/css; charset=utf-8',
   }));
+  // The "Ask the desk" bundle, built from web-ask/ by `npm run build:ask`.
+  router.add('GET', '/static/ask.js', () => {
+    if (!existsSync(ASK_BUNDLE)) throw new ApiError(404, 'ask_not_built', 'run npm run build:ask');
+    return { __html: readFileSync(ASK_BUNDLE, 'utf8'), status: 200, __contentType: 'text/javascript; charset=utf-8' };
+  });
 
   router.add('GET', '/login', (ctx) => {
     const err = ctx.query.get('error');
@@ -440,6 +457,7 @@ function casePage(db: Db, _cfg: AppConfig, actor: Actor, caseId: string): string
       <div><dt>Evidence cap</dt><dd>${c.ceiling_minor != null ? `${money(c.ceiling_minor as number, String(c.ceiling_asset))} · policy ${esc(c.ceiling_policy_ref)}` : 'unset'}</dd></div>
       <div><dt>Source class</dt><dd>${esc(c.source_class)}</dd></div>
     </div></section>`);
+  sections.push(askPanel(actor, caseId));
 
   // Invoice lines + provenance
   sections.push(`<section class="card"><h2>Invoice lines</h2>
@@ -464,7 +482,7 @@ function casePage(db: Db, _cfg: AppConfig, actor: Actor, caseId: string): string
         <select id="tariff_id" name="tariff_id">${tariffs.map((t) => `<option value="${esc(t.id)}">${esc(t.version)} (from ${esc(t.effective_from)})</option>`).join('')}</select>
         <button type="submit">Pin tariff</button></form>` : '';
   const scenarios = breakdown?.scenarios ?? [];
-  sections.push(`<section class="card"><h2>Day ledger</h2>${tariffForm}
+  sections.push(`<section class="card" id="sec-ledger" tabindex="-1"><h2>Day ledger</h2>${tariffForm}
     ${calc ? `<p>Calculation rev ${esc(calc.revision)} · ${statusChip(String(calc.status))} ·
       expected ${money(calc.expected_minor as number | null, String(calc.currency))}
       ${calc.expected_min_minor != null ? `(range ${money(calc.expected_min_minor as number, String(calc.currency))}–${money(calc.expected_max_minor as number, String(calc.currency))})` : ''}
@@ -484,7 +502,7 @@ function casePage(db: Db, _cfg: AppConfig, actor: Actor, caseId: string): string
     </section>`);
 
   // Events + provenance
-  sections.push(`<section class="card"><h2>Evidence events</h2>
+  sections.push(`<section class="card" id="sec-evidence" tabindex="-1"><h2>Evidence events</h2>
     ${table('Records with provenance and original offsets', [
       { key: 'type', label: 'Type' }, { key: 'local_date', label: 'Local date' },
       { key: 'utc_offset', label: 'Offset' }, { key: 'supplier', label: 'Supplier' },
@@ -515,7 +533,7 @@ function casePage(db: Db, _cfg: AppConfig, actor: Actor, caseId: string): string
     <form method="post" action="/ui/cases/${caseId}/budget">${hiddenBack(backPath)}
     ${field('ceiling', 'Evidence cap (major units)')}${field('asset', 'Asset', ccy)}${field('policy_ref', 'Investigation policy ref')}
     <p><button type="submit">Set cap</button></p></form>` : '';
-  sections.push(`<section class="card"><h2>Gaps, quotes and orders</h2>
+  sections.push(`<section class="card" id="sec-gaps" tabindex="-1"><h2>Gaps, quotes and orders</h2>
     ${table('Open evidence gaps and partner quotes', [
       { key: 'required_event', label: 'Missing event' },
       { key: 'bounds', label: 'Plausible range' },
@@ -572,7 +590,7 @@ function casePage(db: Db, _cfg: AppConfig, actor: Actor, caseId: string): string
   // Packages + credits + totals
   const packages = c.packages as Record<string, unknown>[];
   const credited = (c.credits as Record<string, unknown>[]).reduce((s, r) => s + Number(r.amount_minor), 0);
-  sections.push(`<section class="card"><h2>Claim package and accounting</h2>
+  sections.push(`<section class="card" id="sec-claim" tabindex="-1"><h2>Claim package and accounting</h2>
     <div class="totals">
       <div><b>Quoted dispute</b>${calc ? money(calc.variance_max_minor as number | null, ccy) : '—'}</div>
       <div><b>Approved package</b>${packages.some((p) => p.status === 'approved' || p.status === 'exported') ? money((calc?.variance_max_minor as number | null) ?? 0, ccy) : '—'}</div>

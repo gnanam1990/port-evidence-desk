@@ -15,6 +15,7 @@ import { registerFixtureApi } from '../api/fixtures.ts';
 import { registerPackageApi } from '../api/packages.ts';
 import { registerCreditApi } from '../api/credits.ts';
 import { registerOpsApi } from '../api/ops.ts';
+import { registerAskApi, type AskDeps } from '../api/ask.ts';
 import { registerUi, caseDetailHtml, portfolioHtml } from '../ui/routes.ts';
 import { caseDetail } from '../domain/caseview.ts';
 import { portfolioReport } from '../domain/credits.ts';
@@ -27,7 +28,7 @@ interface Ctx extends RequestCtx {
 
 type ApiHandler = (ctx: Ctx, actor: Actor | null) => unknown;
 
-export function buildHandler(db: Db, cfg: AppConfig) {
+export function buildHandler(db: Db, cfg: AppConfig, deps: AskDeps = {}) {
   const router = new Router();
   const api = (method: string, path: string, fn: ApiHandler, roles?: Actor['role'][]) => {
     router.add(method, path, async (ctx) => {
@@ -116,6 +117,7 @@ export function buildHandler(db: Db, cfg: AppConfig) {
   registerQuoteApi(api, db, cfg);
   registerPartnerApi(router, db, cfg);
   registerPackageApi(api, db, cfg);
+  registerAskApi(api, db, cfg, deps);
   registerCreditApi(api, db, cfg);
   registerOpsApi(api, db, cfg);
   registerFixtureApi(api, db, cfg);
@@ -146,7 +148,9 @@ export function buildHandler(db: Db, cfg: AppConfig) {
       };
       const out = await match.handler(ctx);
       const marker = out as Record<string, unknown> | null;
-      if (marker && typeof marker === 'object' && '__redirect' in marker) {
+      if (marker && typeof marker === 'object' && '__stream' in marker) {
+        await sendStream(res, marker as unknown as StreamOut);
+      } else if (marker && typeof marker === 'object' && '__redirect' in marker) {
         const headers: Record<string, string> = { location: String(marker.__redirect) };
         if (marker.__cookie) headers['set-cookie'] = String(marker.__cookie);
         res.writeHead(303, headers);
@@ -167,6 +171,23 @@ export function buildHandler(db: Db, cfg: AppConfig) {
       void started;
     }
   };
+}
+
+/** A streamed response: headers first, then text chunks until the source ends or the client leaves. */
+export interface StreamOut {
+  __stream: (signal: AbortSignal) => AsyncIterable<string>;
+  headers: Record<string, string>;
+}
+
+async function sendStream(res: ServerResponse, out: StreamOut): Promise<void> {
+  const gone = new AbortController();
+  res.on('close', () => { if (!res.writableEnded) gone.abort(); });
+  res.writeHead(200, { 'cache-control': 'no-store', ...out.headers });
+  for await (const chunk of out.__stream(gone.signal)) {
+    if (gone.signal.aborted) break;
+    res.write(chunk);
+  }
+  res.end();
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
