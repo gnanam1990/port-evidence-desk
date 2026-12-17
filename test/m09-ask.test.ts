@@ -213,7 +213,8 @@ test('M09 replay fixtures: recorded programs match the code-built screens for th
     const facts = buildAskFacts(app.db, caseId, actorOf('analyst'));
     for (const intent of ['verdict', 'evidence', 'missing', 'dispute'] as const) {
       const file = path.join(process.cwd(), 'fixtures', 'replay', `${intent}.oui`);
-      const recorded = readFileSync(file, 'utf8').trim();
+      // Windows checkouts may convert the fixture to CRLF; the program itself is LF.
+      const recorded = readFileSync(file, 'utf8').replaceAll('\r\n', '\n').trim();
       assert.equal(recorded, replayProgram(intent, facts), `${intent}.oui is current`);
       assert.equal(validateProgram(recorded, facts).ok, true);
     }
