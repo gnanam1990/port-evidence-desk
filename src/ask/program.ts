@@ -51,7 +51,9 @@ function verdictNote(f: AskFacts): Block {
   if (!v.priced) return note('This bill cannot be priced yet. No figure is shown until the missing input is added.', 'warn');
   if (v.status === 'conflict') return note('The records disagree about the dates. A person must pick the right record on the case page.', 'warn');
   if (v.status === 'bounded_estimate') return note('The answer depends on a missing gate-out record. The range covers every plausible date.', 'warn');
-  if ((v.varianceMaxMinor ?? 0) > 0) return note('The bill is above what the pinned tariff supports. The ledger shows each day and why.', 'warn');
+  const variance = v.varianceMaxMinor ?? 0;
+  if (variance > 0) return note('The bill is above what the pinned tariff supports. The ledger shows each day and why.', 'warn');
+  if (variance < 0) return note('The bill is below what the pinned tariff supports. The ledger shows each day and why.', 'info');
   return note('The bill matches what the pinned tariff supports.', 'ok');
 }
 
@@ -69,7 +71,9 @@ const SCREENS: Readonly<Record<Intent, (f: AskFacts) => Screen>> = {
     blocks: [gapsBlock(f), verdictBlock()],
     note: f.openItems.length
       ? note('Each open item can change the charge. People close them on the case page.', 'warn')
-      : note('Nothing is missing. Every required record is in.', 'ok'),
+      : f.verdict.status === 'priced'
+        ? note('Nothing is missing. Every required record is in.', 'ok')
+        : note('No open item is listed, but the bill is not final yet. Check the case page.', 'warn'),
   }),
   dispute: (f) => ({
     title: 'Dispute draft',
@@ -148,7 +152,9 @@ export function systemPrompt(): string {
  * untrusted text, with markup and long codes removed.
  */
 export function modelInput(question: string, intent: Intent, f: AskFacts): string {
-  const safe = question.replace(/[<>]/g, ' ').replace(/[\p{L}\p{M}\p{N}_-]*\p{N}[\p{L}\p{M}\p{N}_-]*/gu, '#').slice(0, 500);
+  const safe = question.replace(/[<>]/g, ' ').replace(/[\p{L}\p{M}\p{N}_-]*\p{N}[\p{L}\p{M}\p{N}_-]*/gu, '#')
+    // Reference codes without digits (for example INV-ABCD or MSCU/XY) are masked too.
+    .replace(/\b\p{Lu}{2,}[-_/.][\p{L}\p{N}_/.-]+/gu, '#').slice(0, 500);
   const facts = {
     suggestedIntent: intent,
     verdict: {
@@ -195,23 +201,48 @@ const isElement = (v: unknown): v is ElementNode =>
 const isAction = (v: unknown): v is ActionNode =>
   typeof v === 'object' && v !== null && (v as { k?: unknown }).k === 'Comp';
 
-/** True when a value hides an action anywhere outside a nested element. */
-function hidesAction(value: unknown): boolean {
-  if (isAction(value)) return true;
-  if (isElement(value)) return false;
-  if (Array.isArray(value)) return value.some(hidesAction);
-  if (value !== null && typeof value === 'object') return Object.values(value).some(hidesAction);
-  return false;
-}
+/**
+ * Every walk step costs one unit, arrays included. The parser shares one object
+ * for a statement used twice, so nested reuse could otherwise blow up into
+ * exponential work on the request thread.
+ */
+const MAX_WALK_STEPS = 5_000;
+
+class WalkBudgetExceeded extends Error {}
 
 class ProgramChecker {
   readonly errors: string[] = [];
   private nodes = 0;
+  private steps = 0;
   private readonly seen = new Set<string>();
   private readonly f: AskFacts;
 
   constructor(facts: AskFacts) {
     this.f = facts;
+  }
+
+  private step() {
+    if (++this.steps > MAX_WALK_STEPS) throw new WalkBudgetExceeded();
+  }
+
+  /** True when a value hides an action anywhere outside a nested element. */
+  private hidesAction(value: unknown): boolean {
+    this.step();
+    if (isAction(value)) return true;
+    if (isElement(value)) return false;
+    if (Array.isArray(value)) return value.some((v) => this.hidesAction(v));
+    if (value !== null && typeof value === 'object') return Object.values(value).some((v) => this.hidesAction(v));
+    return false;
+  }
+
+  /** Walks the tree inside the work budget; an oversized walk fails closed. */
+  check(root: unknown) {
+    try {
+      this.visit(root, 1);
+    } catch (e) {
+      if (!(e instanceof WalkBudgetExceeded)) throw e;
+      this.fail('program is too costly to check');
+    }
   }
 
   private fail(message: string) {
@@ -302,7 +333,8 @@ class ProgramChecker {
     }
   }
 
-  visit(value: unknown, depth: number): void {
+  private visit(value: unknown, depth: number): void {
+    this.step();
     if (Array.isArray(value)) return value.forEach((v) => this.visit(v, depth));
     if (!isElement(value)) return;
     if (++this.nodes > MAX_NODES) return this.fail('too many nodes');
@@ -310,7 +342,7 @@ class ProgramChecker {
     if (!(COMPONENT_NAMES as readonly string[]).includes(value.typeName)) this.fail(`unknown component ${value.typeName}`);
     else this.component(value, depth);
     this.actionProps(value);
-    if (Object.values(value.props ?? {}).some((v) => !isAction(v) && hidesAction(v))) this.fail('an action must be a single step');
+    if (Object.values(value.props ?? {}).some((v) => !isAction(v) && this.hidesAction(v))) this.fail('an action must be a single step');
     for (const child of Object.values(value.props ?? {})) this.visit(child, depth + 1);
   }
 }
@@ -334,7 +366,7 @@ export function validateProgram(program: string, facts: AskFacts): ValidationRes
   if (!parsed.root || parsed.root.typeName !== 'Answer') errors.push('root must be one Answer');
   if (parsed.root) {
     const checker = new ProgramChecker(facts);
-    checker.visit(parsed.root, 1);
+    checker.check(parsed.root);
     errors.push(...checker.errors);
   }
   return { ok: errors.length === 0, errors: [...new Set(errors)] };

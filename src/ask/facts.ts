@@ -131,6 +131,21 @@ export function openItemsOf(d: Detail, verdict: VerdictFact): OpenItemFact[] {
         id: 'missing-coverage', kind: 'missing', label: 'Pinned tariff does not cover the discharge date',
         detail: m, atStakeMinMinor: null, atStakeMaxMinor: null,
       });
+    } else if (m === 'gate_out before trigger date') {
+      items.push({
+        id: 'missing-clock', kind: 'missing', label: 'Every gate-out is dated before the clock starts',
+        detail: 'A person must check the gate-out and trigger records on the case page.',
+        atStakeMinMinor: null, atStakeMaxMinor: null,
+      });
+    } else if (!d.gaps.some((g) => g.status !== 'resolved' && str(g.required_event) === m)) {
+      // Any other missing input still counts as open, so no screen can say "nothing is missing".
+      // A missing record that already has an open gap row is listed once, as that gap.
+      items.push({
+        id: `missing-${items.length + 1}`, kind: 'missing',
+        label: `${m.replaceAll('_', '-')} record missing`,
+        detail: 'The charge stays open until this record is added on the case page.',
+        atStakeMinMinor: null, atStakeMaxMinor: null,
+      });
     }
   }
   d.gaps.filter((g) => g.status !== 'resolved').forEach((g, i) => {

@@ -17,13 +17,18 @@ export interface LiveOptions {
 }
 
 const MAX_STREAM_CHARS = MAX_PROGRAM_CHARS * 2;
+/** Raw bytes and one line are capped too, so keepalives or a missing newline cannot grow memory. */
+const MAX_RAW_CHARS = 1_048_576;
+const MAX_LINE_CHARS = 65_536;
+const DONE = Symbol('done');
 
 export class ProviderError extends Error {}
 
-function deltaOf(line: string): string | null {
+function deltaOf(line: string): string | null | typeof DONE {
   if (!line.startsWith('data:')) return null;
   const payload = line.slice(5).trim();
-  if (!payload || payload === '[DONE]') return null;
+  if (payload === '[DONE]') return DONE;
+  if (!payload) return null;
   try {
     const json = JSON.parse(payload) as { choices?: { delta?: { content?: unknown } }[] };
     const content = json.choices?.[0]?.delta?.content;
@@ -50,15 +55,22 @@ export async function* streamCompletion(o: LiveOptions, system: string, user: st
   const decoder = new TextDecoder();
   let buffer = '';
   let total = 0;
+  let raw = 0;
   let finished = false;
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done });
+      const chunk = decoder.decode(value, { stream: !done });
+      raw += chunk.length;
+      if (raw > MAX_RAW_CHARS) throw new ProviderError('provider response too large');
+      buffer += chunk;
       const lines = buffer.split('\n');
       buffer = done ? '' : (lines.pop() ?? '');
+      if (buffer.length > MAX_LINE_CHARS) throw new ProviderError('provider sent an over-long line');
       for (const line of lines) {
         const piece = deltaOf(line.trim());
+        // [DONE] ends the answer even if the provider leaves the body open.
+        if (piece === DONE) return;
         if (!piece) continue;
         total += piece.length;
         if (total > MAX_STREAM_CHARS) throw new ProviderError('provider response too large');

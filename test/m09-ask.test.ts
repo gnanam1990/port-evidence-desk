@@ -19,6 +19,7 @@ import {
   answerProps, claimDraftProps, gateEvidenceProps, noteProps, openGapsProps, COMPONENT_NAMES,
 } from '../src/ask/spec.ts';
 import { buildAskFacts, QUERY_TOOLS } from '../src/ask/facts.ts';
+import type { AskFacts } from '../src/ask/spec.ts';
 import {
   classifyIntent, modelInput, replayProgram, systemPrompt, validateProgram, INTENTS,
 } from '../src/ask/program.ts';
@@ -175,7 +176,34 @@ test('M09 facts: a proven gate-out fixes the variance and makes a draft claim re
   }
 });
 
+test('M09 facts: a gate-out before the clock starts is an open item, never "nothing is missing"', async () => {
+  const app = await makeApp({ withWorker: false });
+  try {
+    const { caseId, analyst } = await scene(app);
+    await postEvent(app, analyst, caseId, { type: 'gate_out', local_date: '2026-04-20', utc_offset: '+05:30', record_id: 'GATE-EARLY' });
+    const facts = buildAskFacts(app.db, caseId, actorOf('analyst'));
+    assert.notEqual(facts.verdict.status, 'priced');
+    assert.ok(facts.openItems.some((i) => i.id === 'missing-clock'), JSON.stringify(facts.openItems));
+    const program = replayProgram('missing', facts);
+    assert.doesNotMatch(program, /Nothing is missing/);
+    assert.equal(validateProgram(program, facts).ok, true);
+  } finally {
+    app.close();
+  }
+});
+
 // ---------------------------------------------------------------- validator
+
+test('M09 validator: a program that reuses statements to blow up the walk fails fast', () => {
+  const facts = { verdict: { id: 'verdict', status: 'priced', priced: true }, scenarios: [], events: [], openItems: [], claim: { id: 'claim' }, totals: { id: 'totals' } } as unknown as AskFacts;
+  const lines = ['x0 = Note("Plain words only.", "info")'];
+  for (let i = 1; i <= 30; i++) lines.push(`x${i} = [x${i - 1}, x${i - 1}]`);
+  lines.unshift('root = Answer("Deep", [x30])');
+  const started = Date.now();
+  const r = validateProgram(lines.join('\n'), facts);
+  assert.equal(r.ok, false);
+  assert.ok(Date.now() - started < 2000, 'validation stays bounded');
+});
 
 test('M09 validator: replay programs pass; unknown ids, components, actions and digits fail', async () => {
   const app = await makeApp({ withWorker: false });
@@ -322,6 +350,26 @@ function fakeProvider(content: string, status = 200) {
   return { fn, calls };
 }
 
+/** A provider that sends the whole answer and [DONE] but never closes the body. */
+function stuckOpenProvider(content: string) {
+  const fn = (async () => {
+    const enc = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n`));
+      },
+    });
+    return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  }) as typeof fetch;
+  return { fn };
+}
+
+/** A provider that streams one endless line with no newline. */
+function noNewlineProvider() {
+  const fn = (async () => new Response('x'.repeat(200_000), { status: 200 })) as typeof fetch;
+  return { fn };
+}
+
 const LIVE_CFG = { askMode: 'live' as const, thesysApiKey: 'test-key-not-real', modelName: 'test-model', askDelayMs: 0 };
 
 test('M09 live: a valid model program is served live; the model sees references, not figures', async () => {
@@ -343,6 +391,29 @@ test('M09 live: a valid model program is served live; the model sees references,
       assert.ok(!sent.includes(secret), `model input must not carry ${secret}`);
     }
     assert.match(sent, /untrusted/);
+  } finally {
+    app.close();
+  }
+});
+
+test('M09 live: [DONE] ends the answer even when the provider keeps the body open', async () => {
+  const program = 'root = Answer("Where the evidence stands", [main, gaps, note])\nmain = GateEvidence(["ev-1"], @OpenSection("evidence"))\ngaps = OpenGaps(["gap-1"], @OpenSection("gaps"))\nnote = Note("The gate-out record is still missing.", "warn")';
+  const app = await makeApp({ withWorker: false, cfg: { ...LIVE_CFG, modelTimeoutMs: 3000 }, askFetch: stuckOpenProvider(program).fn });
+  try {
+    const { caseId, analyst } = await scene(app);
+    const done = doneOf((await ask(app, caseId, analyst, 'What gate evidence do we have?')).events);
+    assert.equal(done.mode, 'live', JSON.stringify(done));
+  } finally {
+    app.close();
+  }
+});
+
+test('M09 live: an over-long line from the provider falls back instead of growing memory', async () => {
+  const app = await makeApp({ withWorker: false, cfg: LIVE_CFG, askFetch: noNewlineProvider().fn });
+  try {
+    const { caseId, analyst } = await scene(app);
+    const done = doneOf((await ask(app, caseId, analyst, 'What gate evidence do we have?')).events);
+    assert.equal(done.fallback, 'provider_unavailable');
   } finally {
     app.close();
   }
@@ -380,7 +451,7 @@ test('M09 prompt: the system prompt lists only navigation and forbids chat actio
     totals: { id: 'totals', quotedDisputeMinor: null, approvedPackageMinor: null, confirmedCreditMinor: 0 },
   });
   assert.equal((input.match(/<\/untrusted>/g) ?? []).length, 1, 'the question cannot close the fence');
-  const masked = modelInput('Bill INV-７７４１ for ٣٠٠٠ rupees?', 'verdict', {
+  const masked = modelInput('Bill INV-７７４１ and INV-ABCD for ٣٠٠٠ rupees?', 'verdict', {
     caseRef: 'INV-1', currency: 'INR', sourceClass: 'demo', state: 'x', tariffVersion: null,
     verdict: { id: 'verdict', status: 'unpriced', priced: false, billedMinor: 1, expectedMinor: null, expectedMinMinor: null, expectedMaxMinor: null, varianceMinMinor: null, varianceMaxMinor: null, missing: [], tariffVersion: null, revision: 1 },
     scenarios: [], events: [], openItems: [],
@@ -388,6 +459,7 @@ test('M09 prompt: the system prompt lists only navigation and forbids chat actio
     totals: { id: 'totals', quotedDisputeMinor: null, approvedPackageMinor: null, confirmedCreditMinor: 0 },
   });
   assert.ok(!/\p{N}/u.test(masked.split('</untrusted>')[0]), 'digits in any script are masked');
+  assert.ok(!masked.includes('INV-ABCD'), 'letter-only reference codes are masked');
 });
 
 // ---------------------------------------------------------------- replay render (SSR)

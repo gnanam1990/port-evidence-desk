@@ -101,6 +101,10 @@ to the database (a test checks this).
   validator does not know.
 - The "Quoted dispute" total mirrors the casebook, so for a bounded range it
   shows the top of the range. The `InvoiceVsTariff` block shows the full range.
+- The "Approved package" total also mirrors the casebook: it shows the latest
+  calculation, so after an event changes an exported case it can differ from
+  the exported manifest. This exists in the casebook already and is left for a
+  separate fix.
 - No licensed terminal-data provider: all demo data is synthetic.
 
 ## Operator flow
