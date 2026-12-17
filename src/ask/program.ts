@@ -48,8 +48,8 @@ interface Screen { title: string; blocks: (Block | null)[]; note: Block }
 
 function verdictNote(f: AskFacts): Block {
   const v = f.verdict;
-  if (!v.priced) return note('This bill cannot be priced yet. Nothing is estimated until the missing input is added.', 'warn');
-  if (v.status === 'conflict') return note('Two records disagree about the dates. A person must choose one on the case page.', 'warn');
+  if (!v.priced) return note('This bill cannot be priced yet. No figure is shown until the missing input is added.', 'warn');
+  if (v.status === 'conflict') return note('The records disagree about the dates. A person must pick the right record on the case page.', 'warn');
   if (v.status === 'bounded_estimate') return note('The answer depends on a missing gate-out record. The range covers every plausible date.', 'warn');
   if ((v.varianceMaxMinor ?? 0) > 0) return note('The bill is above what the pinned tariff supports. The ledger shows each day and why.', 'warn');
   return note('The bill matches what the pinned tariff supports.', 'ok');
@@ -77,9 +77,9 @@ const SCREENS: Readonly<Record<Intent, (f: AskFacts) => Screen>> = {
     note: note('This is a draft only. An analyst drafts the package and a manager approves it on the case page.', 'info'),
   }),
   recovery: () => ({
-    title: 'Disputed and recovered',
+    title: 'Dispute and credit totals',
     blocks: [totalsBlock(), claimBlock()],
-    note: note('Only a credit the carrier issues counts as recovered money.', 'info'),
+    note: note('Only a credit the carrier issues counts as money back.', 'info'),
   }),
   overview: (f) => ({
     title: 'Case at a glance',
@@ -129,8 +129,10 @@ export function systemPrompt(): string {
     additionalRules: [
       `An Answer holds one to ${MAX_BLOCKS} blocks, at most one of each component.`,
       'Every reference must come from the request facts; use a block only when its references are present.',
-      'Note text and the title are plain sentences with no digits, amounts, dates, names or links.',
-      'Never call unpriced figures estimates, never say money is recovered unless the facts say a credit exists, and never choose between conflicting records.',
+      'Note text and the title are plain sentences with no digits, numbers in words, amounts, dates, names or links.',
+      'Lists name every reference of their kind, in the order the facts give.',
+      'Use the tone ok only when the verdict status is priced. Never say anything was approved, exported, paid, credited, recovered or settled.',
+      'Never call unpriced figures estimates and never choose between conflicting records.',
       'Never use @ToAssistant or @OpenUrl, Query, Mutation or state, and never use components that are not listed above.',
     ],
   });
@@ -146,7 +148,7 @@ export function systemPrompt(): string {
  * untrusted text, with markup and long codes removed.
  */
 export function modelInput(question: string, intent: Intent, f: AskFacts): string {
-  const safe = question.replace(/[<>]/g, ' ').replace(/\b[\w-]*\d[\w-]*\b/g, '#').slice(0, 500);
+  const safe = question.replace(/[<>]/g, ' ').replace(/[\p{L}\p{M}\p{N}_-]*\p{N}[\p{L}\p{M}\p{N}_-]*/gu, '#').slice(0, 500);
   const facts = {
     suggestedIntent: intent,
     verdict: {
@@ -178,6 +180,10 @@ export const MAX_PROGRAM_CHARS = 12_000;
 const MAX_NODES = 40;
 const MAX_DEPTH = 6;
 const URL_OR_MARKUP = /(\w+:\/\/|www\.|javascript:|data:|<\s*\/?\s*[a-z]|\b[a-z0-9-]+\.(com|net|org|io|dev|app|example)\b)/i;
+/** Spelled-out figures: model text must not carry a number in words either. */
+const NUMBER_WORDS = /\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|lakhs?|crores?|millions?|billions?|dozens?|half|twice|thrice)\b/i;
+/** Outcomes only people record on the case page. Model text never claims them. */
+const OUTCOME_CLAIMS = /\b(approved|exported|paid|refunded|credited|settled|signed|waived|recovered|won|resolved|filed|submitted)\b/i;
 
 export interface ValidationResult { ok: boolean; errors: string[] }
 
@@ -219,17 +225,27 @@ class ProgramChecker {
     // \p{N} covers digits in every script, so no amount, date or day count slips through.
     if (/\p{N}/u.test(text)) this.fail(`${kind} text must not contain digits`);
     if (URL_OR_MARKUP.test(text)) this.fail(`${kind} text contains a link or markup`);
+    if (NUMBER_WORDS.test(text)) this.fail(`${kind} text must not spell out a number`);
+    if (OUTCOME_CLAIMS.test(text)) this.fail(`${kind} text must not claim an outcome`);
+    if (!this.f.verdict.priced && /\bestimat/i.test(text)) this.fail(`${kind} text must not call an unpriced bill an estimate`);
   }
 
   private one(value: unknown, expected: string, field: string) {
     if (value !== expected) this.fail(`${field} references an unknown id`);
   }
 
-  private many(value: unknown, known: readonly string[], field: string) {
+  /**
+   * A list shows every record of its kind, in the order the facts give.
+   * Leaving one out would pick between records, so a partial list fails.
+   */
+  private every(value: unknown, known: readonly string[], field: string) {
     const ids = Array.isArray(value) ? value : [];
     if (ids.length === 0) this.fail(`${field} needs at least one id`);
     if (new Set(ids).size !== ids.length) this.fail(`${field} lists an id twice`);
     for (const id of ids) if (typeof id !== 'string' || !known.includes(id)) this.fail(`${field} references an unknown id`);
+    if (ids.length !== known.length || ids.some((id, i) => id !== known[i])) {
+      this.fail(`${field} must list every record, in the order given`);
+    }
   }
 
   /** Every action must be OpenSection, in the one allowed prop, aimed at that component's section. */
@@ -266,15 +282,17 @@ class ProgramChecker {
       case 'Note':
         this.plainText(p.text, 'note', MAX_NOTE_CHARS);
         if (p.tone != null && !(NOTE_TONES as readonly unknown[]).includes(p.tone)) this.fail('note tone is unknown');
+        // An all-clear tone only fits a bill that is fully priced from proven records.
+        if (p.tone === 'ok' && f.verdict.status !== 'priced') this.fail('note tone ok needs a priced bill');
         return;
       case 'InvoiceVsTariff':
         return this.one(p.verdictId, f.verdict.id, 'verdictId');
       case 'DayLedger':
-        return this.many(p.scenarioIds, f.scenarios.map((s) => s.id), 'scenarioIds');
+        return this.every(p.scenarioIds, f.scenarios.map((s) => s.id), 'scenarioIds');
       case 'GateEvidence':
-        return this.many(p.eventIds, f.events.map((e) => e.id), 'eventIds');
+        return this.every(p.eventIds, f.events.map((e) => e.id), 'eventIds');
       case 'OpenGaps':
-        return this.many(p.itemIds, f.openItems.map((i) => i.id), 'itemIds');
+        return this.every(p.itemIds, f.openItems.map((i) => i.id), 'itemIds');
       case 'ClaimDraft':
         return this.one(p.claimId, f.claim.id, 'claimId');
       case 'RecoveredVsDisputed':

@@ -63,8 +63,11 @@ How a question flows (`POST /cases/:id/ask`, roles analyst, manager and accounts
    container or invoice numbers. The question is fenced as untrusted text.
 3. The program is checked with OpenUI's `createParser` and a validator that
    fails closed. It allows only known components, only ids present in the
-   facts, only `@OpenSection` navigation to that component's own section, no
-   digits or links in model text, and size caps.
+   facts, only `@OpenSection` navigation to that component's own section, and
+   size caps. Lists must name every record in the order given, so a screen
+   cannot hide one side of a conflict. Model text may not hold digits (in any
+   script), numbers in words, links, or outcome words such as approved, paid or
+   recovered, and the "ok" tone needs a fully priced bill.
 4. Invalid output or a provider failure falls back to the code-built screen,
    labelled "Replay fallback".
 
@@ -74,8 +77,9 @@ How a question flows (`POST /cases/:id/ask`, roles analyst, manager and accounts
   `fixtures/replay/*.oui` are the recorded programs for the demo scene, and a
   test keeps them in sync.
 - **Live.** Set `PED_ASK_MODE=live`, `THESYS_API_KEY` and `MODEL_NAME`.
-  `MODEL_BASE_URL` defaults to `https://api.thesys.dev/v1`. Live text is
-  shown only after the server validates it.
+  `MODEL_BASE_URL` defaults to `https://api.thesys.dev/v1`. Raw model text
+  never reaches the browser: the stream sends only a progress count, then the
+  validated program.
 
 **Guardrails.** The panel cannot approve or export a package, authorize a
 paid evidence quote, fill a gap, pick between conflicting records, or record a
@@ -90,6 +94,9 @@ to the database (a test checks this).
   not against a real Thesys key.
 - Intent is guessed by keywords in replay mode. Unusual wording gets the
   "Case at a glance" screen.
+- The wording checks on model text are word lists. A model could still
+  phrase a claim in words the lists miss; the figures it shows always come
+  from code, and invalid output falls back to the code-built screen.
 - English only. The model may reorder screens but cannot add a component the
   validator does not know.
 - The "Quoted dispute" total mirrors the casebook, so for a bounded range it

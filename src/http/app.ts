@@ -198,6 +198,8 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 
 function handleError(res: ServerResponse, err: unknown): void {
   if (res.headersSent) {
+    // A stream already started: log the failure, then close it. The client shows "stopped early".
+    console.error('[http] error after headers were sent:', err instanceof Error ? err.message : 'unknown');
     res.end();
     return;
   }

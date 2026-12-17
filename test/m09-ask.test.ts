@@ -195,6 +195,13 @@ test('M09 validator: replay programs pass; unknown ids, components, actions and 
       ['root = Answer("Evidence", [main])\nmain = Note("Open https://evil.example now.")', /link/],
       ['root = Answer("Ledger", [main])\nmain = InvoiceVsTariff("verdict")\nq = Query("x", {}, {})', /query|unused|parse/],
       ['', /empty/],
+      // Hiding a record is picking between records: lists must be complete and in order.
+      ['root = Answer("Ledger", [main])\nmain = DayLedger(["scenario-1"])', /every/],
+      ['root = Answer("Ledger", [main])\nmain = DayLedger(["scenario-2", "scenario-1"])', /every/],
+      // Model text cannot claim outcomes or spell out figures, and cannot sound settled on an estimate.
+      ['root = Answer("Done", [main])\nmain = Note("Approved and recovered, the bill is fine.", "warn")', /claim/],
+      ['root = Answer("Days", [main])\nmain = Note("The terminal billed about five days too many.", "warn")', /claim|number/],
+      ['root = Answer("Fine", [main])\nmain = Note("The bill looks fine.", "ok")', /tone/],
     ];
     for (const [program, why] of bad) {
       const r = validateProgram(program, facts);
@@ -271,6 +278,10 @@ test('M09 route: role, tenant, body and content-type checks fail closed', async 
     assert.equal((await ask(app, caseId, accounts, 'Is the bill right?')).status, 200);
     assert.equal((await ask(app, caseId, analyst, 'x'.repeat(501))).status, 400);
     assert.equal((await ask(app, caseId, analyst, '   ')).status, 400);
+    const nullBody = await fetch(`${app.base}/cases/${caseId}/ask`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${analyst}` }, body: 'null',
+    });
+    assert.equal(nullBody.status, 400);
     assert.equal((await ask(app, caseId, analyst, 'ok?', { 'content-type': 'text/plain' })).status, 415);
     const anon = await fetch(`${app.base}/cases/${caseId}/ask`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"question":"hi"}',
@@ -324,6 +335,8 @@ test('M09 live: a valid model program is served live; the model sees references,
     const done = doneOf(r.events);
     assert.equal(done.mode, 'live', JSON.stringify(done.errors));
     assert.equal(done.program, program);
+    assert.ok(!r.events.some((e) => e.event === 'delta'), 'unvalidated model text is never streamed to the browser');
+    assert.ok(r.events.some((e) => e.event === 'progress'));
     assert.equal(provider.calls.length, 1);
     const sent = JSON.stringify(provider.calls[0].body);
     for (const secret of ['300000', '3,000', '100000', 'MSCU1234567', 'VOY-88', 'test-key-not-real', '2026-05']) {
@@ -367,6 +380,14 @@ test('M09 prompt: the system prompt lists only navigation and forbids chat actio
     totals: { id: 'totals', quotedDisputeMinor: null, approvedPackageMinor: null, confirmedCreditMinor: 0 },
   });
   assert.equal((input.match(/<\/untrusted>/g) ?? []).length, 1, 'the question cannot close the fence');
+  const masked = modelInput('Bill INV-７７４１ for ٣٠٠٠ rupees?', 'verdict', {
+    caseRef: 'INV-1', currency: 'INR', sourceClass: 'demo', state: 'x', tariffVersion: null,
+    verdict: { id: 'verdict', status: 'unpriced', priced: false, billedMinor: 1, expectedMinor: null, expectedMinMinor: null, expectedMaxMinor: null, varianceMinMinor: null, varianceMaxMinor: null, missing: [], tariffVersion: null, revision: 1 },
+    scenarios: [], events: [], openItems: [],
+    claim: { id: 'claim', ready: false, packageStatus: 'none', reason: '', lines: [] },
+    totals: { id: 'totals', quotedDisputeMinor: null, approvedPackageMinor: null, confirmedCreditMinor: 0 },
+  });
+  assert.ok(!/\p{N}/u.test(masked.split('</untrusted>')[0]), 'digits in any script are masked');
 });
 
 // ---------------------------------------------------------------- replay render (SSR)

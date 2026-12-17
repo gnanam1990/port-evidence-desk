@@ -76,17 +76,24 @@ export function registerAskApi(api: Api, db: Db, cfg: AppConfig, deps: AskDeps =
       );
       for await (const piece of pieces) {
         text += piece;
-        yield sse('delta', { text: piece });
+        // Unvalidated model text never leaves the server; the client only learns that work is happening.
+        yield sse('progress', { chars: text.length });
       }
     } catch (e) {
       console.error('[ask] provider failed:', e instanceof Error ? e.message : 'unknown');
       return { mode: 'replay', intent, program: fallback, fallback: 'provider_unavailable' };
     }
-    const program = extractProgram(text);
-    const check = validateProgram(program, facts);
-    return check.ok
-      ? { mode: 'live', intent, program }
-      : { mode: 'replay', intent, program: fallback, fallback: 'invalid_output', errors: check.errors };
+    try {
+      const program = extractProgram(text);
+      const check = validateProgram(program, facts);
+      return check.ok
+        ? { mode: 'live', intent, program }
+        : { mode: 'replay', intent, program: fallback, fallback: 'invalid_output', errors: check.errors };
+    } catch (e) {
+      // A parser crash is still invalid output: show the labelled code-built answer.
+      console.error('[ask] validation crashed:', e instanceof Error ? e.message : 'unknown');
+      return { mode: 'replay', intent, program: fallback, fallback: 'invalid_output', errors: ['validator failed'] };
+    }
   }
 
   async function* replayRun(intent: Intent, facts: AskFacts, signal: AbortSignal): AsyncGenerator<string, Done> {
@@ -104,7 +111,8 @@ export function registerAskApi(api: Api, db: Db, cfg: AppConfig, deps: AskDeps =
     if (!contentType.startsWith('application/json')) {
       throw new ApiError(415, 'unsupported_media_type', 'send {"question": "..."} as application/json');
     }
-    const body = JSON.parse(ctx.rawBody || '{}') as { question?: unknown };
+    const parsed: unknown = JSON.parse(ctx.rawBody || '{}');
+    const body = (typeof parsed === 'object' && parsed !== null ? parsed : {}) as { question?: unknown };
     const question = typeof body.question === 'string' ? body.question.trim() : '';
     if (!question || question.length > MAX_QUESTION) {
       throw badRequest('bad_question', `question must be 1 to ${MAX_QUESTION} characters`);
@@ -124,12 +132,17 @@ export function registerAskApi(api: Api, db: Db, cfg: AppConfig, deps: AskDeps =
       async *__stream(signal) {
         yield sse('facts', { facts, digest, mode });
         const run = live ? liveRun(question, intent, facts, signal) : replayRun(intent, facts, signal);
-        let step = await run.next();
-        while (!step.done) {
-          yield step.value;
-          step = await run.next();
+        try {
+          let step = await run.next();
+          while (!step.done) {
+            yield step.value;
+            step = await run.next();
+          }
+          yield sse('done', step.value);
+        } finally {
+          // On a client disconnect the outer loop stops early; close the inner run too.
+          await run.return(undefined as never);
         }
-        yield sse('done', step.value);
       },
     };
     return out;
